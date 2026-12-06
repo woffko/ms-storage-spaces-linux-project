@@ -63,12 +63,40 @@ fn disk_label<D>(pool: &Pool<D>, id: u64) -> String {
 
 /// The checks of the pool, the same for each of its spaces.
 pub fn pool_checks<D: ReadAt>(pool: &Pool<D>, names: &[String]) -> Vec<Check> {
-    vec![
+    let mut checks = vec![
         quorum_check(pool, names),
         members_check(pool, names),
         database_check(pool, names),
         clean_check(pool, names),
-    ]
+    ];
+    checks.extend(pool.older_layout().map(older_layout_check));
+    checks
+}
+
+/// `pool.layout`, only for a pool of an older layout than the one `spaces`
+/// writes (SPACEDB header version 3): a note that it is read only and how
+/// little of that layout has been seen (records of it not seen are refused
+/// when the pool opens).
+fn older_layout_check(version: u16) -> Check {
+    Check::new(
+        "pool.layout",
+        Status::Info,
+        format!(
+            "SPACEDB header version {version} (as Windows Server 2019 writes it): read only; of this layout \
+             only top-level simple spaces have been seen"
+        ),
+    )
+    .evidence(
+        Evidence::new("the pool's layout")
+            .expected("SPACEDB header version 3 (Windows 11)")
+            .found(format!("version {version}")),
+    )
+    .truth(Truth::Format)
+    .advice(
+        "spaces reads this pool's simple spaces as those of the pools of this layout seen so far, and writes \
+         nothing to it (attach --rw and the management commands refuse it). Where it matters, compare what \
+         you read with Windows.",
+    )
 }
 
 fn quorum_check<D>(pool: &Pool<D>, names: &[String]) -> Check {
@@ -1778,6 +1806,40 @@ mod tests {
             .iter()
             .find(|c| c.id == id)
             .unwrap_or_else(|| panic!("no {id} in\n{}", r.to_text()))
+    }
+
+    /// A pool whose disk header has the older layout version 2 (as Windows
+    /// Server 2019 writes it) gets the note `pool.layout` in the report of
+    /// each space: it is read only, and of that layout only top-level simple
+    /// spaces have been seen. The verdict stays healthy. A pool of layout 3
+    /// has no such check.
+    #[test]
+    fn a_pool_of_an_older_layout_gets_a_note() {
+        let mut disks = images("fixtures/simple1c");
+        let pool = Pool::open(disks.clone()).unwrap();
+        assert!(
+            reports(&pool, &Options::default())
+                .iter()
+                .all(|r| r.checks.iter().all(|c| c.id != "pool.layout"))
+        );
+        let at = pool.members[0].partition.offset;
+        let mut header = vec![0u8; 512];
+        disks[0].read_exact_at(&mut header, at).unwrap();
+        header[8..10].copy_from_slice(&2u16.to_be_bytes());
+        header[0x0c..0x10].fill(0);
+        let crc = crate::crc::crc32(&header);
+        header[0x0c..0x10].copy_from_slice(&crc.to_be_bytes());
+        disks[0].insert(at, &header);
+        let pool = Pool::open(disks).unwrap();
+        assert_eq!(pool.older_layout(), Some(2));
+        let all = reports(&pool, &Options::default());
+        assert!(!all.is_empty());
+        for r in all {
+            let c = check(&r, "pool.layout");
+            assert_eq!(c.status, Status::Info, "{}", r.to_text());
+            assert!(c.summary.contains("SPACEDB header version 2"), "{}", c.summary);
+            assert_eq!(r.verdict(), Verdict::Healthy, "{}", r.to_text());
+        }
     }
 
     #[test]

@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+* Pools of the older layout Windows Server 2019 writes (SPACEDB header
+  version 2, pool version 0x0416, space records of version 11) are read,
+  as two single-disk pools of fixed simple spaces showed them (contributed
+  by hlein in pull request #3, issue #2). They are read only: writing
+  (`attach --rw`, the servers' `--rw`) and every management command refuse
+  them. What has not been seen of that layout is refused, and the pool does
+  not open: child records other than tier templates (a write-back cache,
+  dirty region log, parity journal or storage tier, whose layout would
+  otherwise be guessed) and user spaces other than simple ones. The report
+  of each space of such a pool carries the note `pool.layout` (read only,
+  only top-level simple spaces seen).
+
 ## 1.3.2 (2026-11-14)
 
 A fix of 1.3.0 and 1.3.1 from a user's report: a ReFS volume inside a

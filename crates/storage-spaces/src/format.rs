@@ -533,6 +533,20 @@ fn decode_space(c: &mut Cursor, is_child: bool, record_version: u8) -> Result<Sp
     };
     let allocation_unit = c.varint()?;
     c.u8()?;
+    // Of layout 11 only top-level spaces have been seen: a child record
+    // other than a tier template (role 1, allocation unit all ones; it holds
+    // no data) is a write-back cache, dirty region log, parity journal or
+    // storage tier, whose parent and range the layout of version 16 would
+    // guess, and a child left out would lose its parent's data.
+    if record_version == LEGACY_SPACE_RECORD
+        && is_child
+        && !(role == SpaceRole::Metadata && allocation_unit == u64::MAX)
+    {
+        return Err(crate::Error::Unsupported(format!(
+            "a child space record of layout {LEGACY_SPACE_RECORD} (SPACEDB header version 2; a write-back \
+             cache, dirty region log, parity journal or storage tier), not seen in that layout"
+        )));
+    }
     let rest = c.remaining();
     let Some(prefix) = POLICY_PREFIXES.iter().find(|p| rest.starts_with(p)) else {
         return Ok(SpaceRecord {
@@ -557,6 +571,13 @@ fn decode_space(c: &mut Cursor, is_child: bool, record_version: u8) -> Result<Sp
         3 => Resiliency::Parity,
         other => Resiliency::Other(other),
     };
+    // Of layout 11 only simple spaces have been seen.
+    if record_version == LEGACY_SPACE_RECORD && role == SpaceRole::User && resiliency != Resiliency::Simple {
+        return Err(crate::Error::Unsupported(format!(
+            "a {resiliency:?} space record of layout {LEGACY_SPACE_RECORD} (SPACEDB header version 2): only \
+             simple spaces have been seen in that layout"
+        )));
+    }
     let redundancy = c.varint()?;
     let copies = c.varint()?;
     let groups = c.varint()?;
@@ -968,6 +989,55 @@ mod tests {
                 (Resiliency::Simple, 1, 1, 0x10000)
             );
         }
+    }
+
+    /// A child record (type 6) of layout 11, of a pool with SPACEDB header
+    /// version 2: a write-back cache, dirty region log, parity journal or
+    /// storage tier, none of which has been seen in that layout. Read by the
+    /// layout of version 16, its parent and range would be guessed, and a
+    /// child left out would lose its parent's data: the record is refused
+    /// (the pool does not open). A tier template (role 1, allocation unit
+    /// all ones), which holds no data, is read as before.
+    #[test]
+    fn layout_11_child_records_other_than_templates_are_refused() {
+        let mut child = raw(
+            6,
+            "01 1e 01 02 00 11 22 33 44 55 66 77 88 99 aa bb cc dd ee ff 00 00 00 00 00 00 07 02 04 10 00 00 00 02 01 00 \
+             01 00 00 01 00 01 01 01 01 01 02 12 00 01 1d 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00 00 40 00 00 00",
+        );
+        child.version = LEGACY_SPACE_RECORD;
+        let e = Record::decode(&child).unwrap_err();
+        assert!(e.to_string().contains("layout 11"), "{e}");
+
+        let mut template = raw(
+            6,
+            "01 1e 01 02 00 11 22 33 44 55 66 77 88 99 aa bb cc dd ee ff 00 00 00 00 00 00 01 02 08 ff ff ff ff ff ff ff \
+             ff 02 01 00 01 00 00 01 00 01 01 01 01 04 ff ff ff ff 12 00 00 00 00 00 00",
+        );
+        template.version = LEGACY_SPACE_RECORD;
+        let Record::Space(s) = Record::decode(&template).unwrap() else {
+            panic!()
+        };
+        assert!(s.is_child);
+        assert_eq!(
+            (s.role, s.allocation_unit, s.parent),
+            (SpaceRole::Metadata, u64::MAX, Some(0))
+        );
+    }
+
+    /// A mirror space of layout 11: only simple spaces of that layout have
+    /// been seen (a mirror's dirty region log is a child record, unseen as
+    /// well); the record is refused and the pool does not open.
+    #[test]
+    fn layout_11_spaces_other_than_simple_are_refused() {
+        let mut r = raw(
+            3,
+            "01 0b 01 02 00 11 22 33 44 55 66 77 88 99 aa bb cc dd ee ff 00 05 00 64 00 61 00 74 00 61 00 00 00 00 \
+             00 00 02 05 3f c0 00 00 00 00 02 04 40 00 00 00 00 01 01 00 00 02 01 01 01 02 01 01 01 01 10 00 00 00 00 00",
+        );
+        r.version = LEGACY_SPACE_RECORD;
+        let e = Record::decode(&r).unwrap_err();
+        assert!(e.to_string().contains("layout 11"), "{e}");
     }
 
     #[test]

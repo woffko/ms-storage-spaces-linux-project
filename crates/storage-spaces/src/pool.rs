@@ -802,8 +802,10 @@ impl<D: ReadAt> Pool<D> {
     }
 
     /// The SPACEDB header version of a member whose layout is older than
-    /// the one `spaces` writes (3): such pools are read from a best-effort
-    /// reading of their records, and nothing of them is written.
+    /// the one `spaces` writes (3): such pools are read as the pools of that
+    /// layout seen so far (records of it not seen are refused, see
+    /// `format::decode_space`), their reports say so (`pool.layout`), and
+    /// nothing of them is written.
     pub fn older_layout(&self) -> Option<u16> {
         self.members.iter().map(|m| m.header.version).find(|&v| v != 3)
     }

@@ -556,6 +556,13 @@ server). Which Windows releases moved from version 2 to 3 is not known.
 `spaces` reads such pools and refuses to write to them or
 change them (`Pool::older_layout`); mirror, parity, tiered and cached
 spaces of that layout, and pools of several disks, have not been seen.
+Since they have not, a child record (type 6) of version 11 other than a
+tier template (role 1, allocation unit all ones, no data) and a user space
+record of version 11 other than a simple one are refused, and the pool
+does not open: read by the layout of version 16, a child's parent and
+range would be guessed, and a child left out would lose what its parent
+holds (a write-back cache: the newest data). The report of every space of
+such a pool carries the note `pool.layout`.
 `sequence` is the database sequence at which the record was last written,
 as for disks. `number` counts the spaces a pool gets, hidden containers
 included (`spstates`: 0, 2, 4 for its three spaces, 1, 3, 5 for their dirty

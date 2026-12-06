@@ -25,7 +25,8 @@ disks are never written, unless a space is attached read-write
 | Several spaces per pool, fragmented and extended spaces | read, every space of a pool at once (see below) |
 | Member disks with 512-byte, 512e and 4Kn sectors | read |
 | Pools after a disk was retired, replaced or removed | read |
-| Pools created by Windows 8/10/Server | not supported |
+| Pools of the older layout Windows Server 2019 writes (SPACEDB header version 2) | read: top-level simple spaces; pools with mirror, parity, cached or tiered spaces of that layout are refused (not seen yet); never written or changed |
+| Pools created by Windows 8 and other older releases | not supported |
 | Writing: simple, mirror, single parity, fixed and thin (256 MiB allocation units) | `attach --rw` |
 | Writing: dual parity, tiers, degraded pools | not supported (refused) |
 | Creating pools (version 28) and simple, mirror and single parity spaces, fixed and thin; deleting, renaming, growing spaces | `spaces pool`, `spaces space` |
@@ -538,6 +539,11 @@ volume in a space attached with `--degraded` or `--force` mounts only with
   extent on a disk it does not list, no disk given twice or cloned, no two
   records with one id, no two spaces with one GUID, no name holding a NUL
   character, none of which Windows writes: each is suspect).
+* `pool.layout` (only for a pool of the older layout Windows Server 2019
+  writes, SPACEDB header version 2): a note that the pool is read only and
+  that of that layout only top-level simple spaces have been seen; records
+  of it not seen (mirror, parity, cached or tiered spaces) keep the pool
+  from opening (`pool.open`).
 * `space.state`: the state Windows would show (Healthy, Warning /
   Degraded, Unhealthy). Windows allocates a row's columns together: a row
   with extents for some of its columns only lost the others' (Unhealthy,
